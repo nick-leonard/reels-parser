@@ -1,95 +1,120 @@
-# reels
+<div align="center">
 
-Turns the Instagram Reels you've saved to Google Keep into a searchable research inventory.
+<img src="src/reels/static/favicon.svg" width="112" alt="reels-parser icon">
 
-`reels` finds every Keep note with your label (default **IG Saves**) and downloads each Reel. It transcribes the audio with Whisper and has Claude Haiku pull out the GitHub repos, Claude/agent skills, MCP servers, YouTube videos and sites it mentions. It looks up those references (GitHub stats and README summaries, YouTube titles and thumbnails, page titles), saves everything to SQLite and builds one HTML page to browse it all.
+# reels-parser
 
-It's a personal research tool for Reels you've saved yourself. It reads your own Keep notes and uses your own browser session; it doesn't crawl Instagram.
+**Turn your saved Instagram Reels into a searchable research inventory.**
+
+[![tests](https://github.com/nick-leonard/reels-parser/actions/workflows/tests.yml/badge.svg)](https://github.com/nick-leonard/reels-parser/actions/workflows/tests.yml)
+![Python 3.12](https://img.shields.io/badge/python-3.12-blue?logo=python&logoColor=white)
+![Claude](https://img.shields.io/badge/Claude-structured%20outputs-D97757?logo=claude&logoColor=white)
+![Docker](https://img.shields.io/badge/docker-compose-2496ED?logo=docker&logoColor=white)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![last commit](https://img.shields.io/github/last-commit/nick-leonard/reels-parser)](https://github.com/nick-leonard/reels-parser/commits/main)
+
+[Quick start](#quick-start) · [How it works](#how-it-works) · [Commands](#commands) · [Home server](#run-it-on-a-home-server) · [Troubleshooting](#troubleshooting)
+
+</div>
+
+---
+
+Reels are full of useful repos, tools and tips, and saving one is usually the last you see of it. reels-parser reads the Reels you've saved to Google Keep, transcribes them, and has Claude pull out every GitHub repo, agent skill, MCP server, video and site they mention. It then researches those references and builds one page where you can search it all.
+
+It's a personal tool for Reels you've saved yourself. It reads your own Keep notes and uses your own Instagram session; it doesn't crawl Instagram.
+
+## What you get
+
+- **A card for every Reel**, with a summary, category, transcript, key frames, commands and links.
+- **One deduplicated list of references** across all your Reels, with GitHub stats, README summaries, and YouTube and site previews.
+- **Claims checked against the source.** What a creator says about a GitHub repo is compared with its README and marked supported, partially supported, contradicted or unclear.
+- **Evidence for every reference**: where it was found (caption, transcript, a specific frame or your note), with a quote.
+- **Hands-off mode.** On a home server it checks Keep every hour, archives finished notes, and works from your phone.
 
 ## How it works
 
+```mermaid
+flowchart LR
+    A[Google Keep<br/>notes] --> B[Download<br/>yt-dlp]
+    B --> C[Transcribe<br/>faster-whisper]
+    C --> D[Extract frames<br/>ffmpeg]
+    D --> E[Analyze<br/>Claude]
+    E --> F[Enrich<br/>GitHub, YouTube, web]
+    F --> G[(SQLite)]
+    G --> H[HTML page]
 ```
-Keep notes ─▶ download (yt-dlp) ─▶ transcribe (faster-whisper) ─▶ frames (ffmpeg, perceptual dedupe)
-          ─▶ analyze (Claude Haiku) ─▶ enrich (GitHub API, README research, claim checks) ─▶ SQLite ─▶ HTML report
-```
 
-- **Structured outputs only.** Every Claude call goes through `messages.parse` with a Pydantic model, so the pipeline never parses free text. A Reel's analysis is a typed list of references, claims and commands.
-- **Evidence on every reference.** The model must say where it found each reference (caption, transcript, a specific frame, or the Keep note) and quote the evidence, which makes misses and hallucinations easy to spot in the report.
-- **Multimodal.** Deduplicated video frames go to the model alongside the transcript, so repos and tools that only appear on screen still get picked up.
-- **Claim checks.** Creator claims about a GitHub repo are checked against that repo's README and marked supported, partially supported, contradicted or unclear.
-- **Resumable stages.** Each Reel moves through the stages independently, and its state lives in SQLite. Failed steps can be retried without redoing finished work.
+- **Structured outputs only.** Every Claude call returns a typed Pydantic model, so the pipeline never parses free text.
+- **Multimodal.** Deduplicated video frames go to the model alongside the transcript, so tools that only appear on screen still get picked up.
+- **Resumable.** Each Reel moves through the stages independently, with its state in SQLite. Failed steps can be retried without redoing finished work.
 
-## Setup (once)
+## Quick start
 
-You need macOS (or Linux) with **Python 3.12** and **ffmpeg**:
+You need macOS or Linux with **Python 3.12** and **ffmpeg** (on macOS: `brew install python@3.12 ffmpeg`), plus an [Anthropic API key](https://platform.claude.com/).
 
 ```bash
-brew install python@3.12 ffmpeg
-python3.12 -m venv .venv
-.venv/bin/pip install -e '.[dev]'
-cp .env.example .env
+git clone https://github.com/nick-leonard/reels-parser && cd reels-parser
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -e '.[dev]'
+cp .env.example .env        # then add your ANTHROPIC_API_KEY
 ```
 
-Edit `.env`:
-
-| Setting | What it is |
-|---|---|
-| `ANTHROPIC_API_KEY` | Your Anthropic API key. Values in `.env` take priority over keys exported in your shell. |
-| `KEEP_LABEL` | The Keep label to read (default `IG Saves`). |
-| `IG_COOKIES_BROWSER` | A browser where you're logged in to Instagram (default `chrome`). Downloads use its cookies. |
-| `IG_COOKIES_FILE` | Optional. An exported `cookies.txt` to use instead of the browser. |
-| `ARCHIVE_PROCESSED` | `true` archives Keep notes at the end of each run, once all their Reels are analyzed (default `false`). |
-| `GITHUB_TOKEN` | Optional. Raises the GitHub API limit from 60 to 5,000 requests/hour. |
-| `WELL_KNOWN_RANK` | Hides sites in the top N by traffic, such as LinkedIn, Yelp and Claude (default `5000`). `0` shows everything. See below. |
-| `WHISPER_MODEL` | `small` by default. Use `medium` for better transcripts, at a slower speed. |
-
-Then connect Google Keep. This is a one-time step; the command walks you through copying a cookie from your browser:
+Connect Google Keep. You do this once, and the command walks you through it:
 
 ```bash
-.venv/bin/reels keep-login
+reels keep-login
 ```
 
-## Running it
+Give the Keep notes that hold your Reel links the label **IG Saves**, then try it on a few:
 
 ```bash
-.venv/bin/reels run
+reels run --limit 5
+reels serve --open          # http://localhost:8000
 ```
 
-This pulls new notes from Keep and runs every step on anything not yet processed: download → transcribe → frames → analyze → enrich. Then it rebuilds the report. It's safe to stop with Ctrl+C and re-run, because finished work is never redone. Add `--limit 5` to try it on a few Reels first.
+The project is called reels-parser; the command it installs is `reels`.
 
-Other useful commands:
+## Configuration
+
+Settings live in `.env`, which takes priority over variables exported in your shell. [.env.example](.env.example) lists them all.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `ANTHROPIC_API_KEY` | | Your Anthropic API key. Required. |
+| `CLAUDE_MODEL` | `claude-haiku-5-5` | The model used for analysis and research. |
+| `KEEP_LABEL` | `IG Saves` | The Keep label to read. |
+| `IG_COOKIES_BROWSER` | `chrome` | A browser where you're logged in to Instagram. Downloads use its cookies. |
+| `IG_COOKIES_FILE` | | An exported `cookies.txt` to use instead of the browser. |
+| `ARCHIVE_PROCESSED` | `false` | Archive Keep notes after each run, once all their Reels are analyzed. |
+| `GITHUB_TOKEN` | | Raises the GitHub API limit from 60 to 5,000 requests an hour. |
+| `WHISPER_MODEL` | `small` | `medium` gives better transcripts but is slower. |
+| `WELL_KNOWN_RANK` | `5000` | Hides [well-known sites](#hiding-well-known-sites). `0` shows everything. |
+
+## Commands
 
 ```bash
-.venv/bin/reels status                 # how many Reels are at each step, plus any failures
-.venv/bin/reels run --retry            # also retry Reels that failed before
-.venv/bin/reels run --no-sync          # skip Keep, just process what's already imported
-.venv/bin/reels archive --dry-run      # list the Keep notes that are fully processed
-.venv/bin/reels archive                # archive them in Keep (notes with an unfinished Reel stay)
-.venv/bin/reels reset SHORTCODE framed # re-analyze one Reel (SHORTCODE is the id in its URL)
+reels run                      # sync Keep, process anything new, rebuild the page
+reels run --limit 5            # at most 5 Reels per step
+reels run --retry              # also retry Reels that failed before
+reels run --no-sync            # skip Keep, just process what's already imported
+reels serve --open             # serve the page, with a Refresh button
+reels serve --every 60         # also run everything once an hour
+reels status                   # Reels at each step, plus any failures
+reels archive --dry-run        # list the Keep notes that are fully processed
+reels archive                  # archive them in Keep
+reels reset SHORTCODE framed   # re-analyze one Reel (SHORTCODE is the id in its URL)
 ```
 
-## Viewing the output
+`reels run` is safe to stop with Ctrl+C and run again, because finished work is never redone.
 
-Start the local web server:
+## The page
 
-```bash
-.venv/bin/reels serve --open
-```
+`reels serve` listens only on your own machine unless you pass `--host`. The page has two tabs:
 
-Then go to **http://localhost:8000/**. `--open` opens it for you. The server rebuilds the report each time it starts, and Ctrl+C stops it. Use `--port 8080` if port 8000 is taken. It only listens on your own machine.
+- **Reels**: search and filter by category. Open a card for the full transcript, frames, claims and commands.
+- **Links & repos**: every reference, sortable. Open a row for its GitHub research, video preview or site description.
 
-The page is a single self-contained file, so you can also skip the server and open it directly:
-
-```bash
-open data/index.html          # or: .venv/bin/reels report --open
-```
-
-The page has two tabs:
-
-- **Reels**: one card per Reel with its summary, category and links, plus a search box and category filters. Click a card for the full transcript, frames, creator claims and commands.
-- **Links & repos**: every repo, skill, video and site across all Reels, deduplicated and sortable. Click a row for its GitHub research, YouTube preview or site description.
-
-Re-run `reels run` after new saves and refresh the page. Every command that processes Reels also rebuilds the page.
+You can also open it without a server, using `reels report --open`.
 
 ### Hiding well-known sites
 
@@ -97,23 +122,45 @@ Many Reels mention sites everyone already knows (LinkedIn, Yelp, Substack, Claud
 
 "Well-known" means the site's domain is in the top `WELL_KNOWN_RANK` (default 5,000) of the [Tranco list](https://tranco-list.eu). That's a research ranking of the most-visited domains, built from Chrome usage data, Cloudflare traffic and other sources. Raw visit counts aren't freely available, so a traffic rank is the practical stand-in. For scale: LinkedIn is #18, Yelp #715, Lovable #3,348, Obsidian #5,208, and most niche tools rank below 10,000. Only websites, products and companies linked by their homepage (or one level down) are hidden. A specific article, tweet, model page or product page on a big site stays visible. Ranks are looked up once per domain during `reels enrich`.
 
-## Running it on a home server
+## Run it on a home server
 
-[docs/DEPLOY.md](docs/DEPLOY.md) covers Docker, hourly Keep checks, automatic archiving, and opening the page from your phone by name.
+[**docs/DEPLOY.md**](docs/DEPLOY.md) covers the full setup:
+
+- **Docker** runs the app, with hourly Keep checks and automatic archiving.
+- **Caddy** gives it a name with HTTPS, such as `https://reels.home.example.com`.
+- **Tailscale** lets only your own devices reach it. The page has no login, so don't expose it to the internet.
 
 ## Where things are stored
 
-Everything is in `data/` (set `DATA_DIR` to change it):
+Everything is in `data/`, which git ignores. Set `DATA_DIR` to change it.
 
-- `reels.db`: the SQLite database (Reels, references, mentions, claims)
-- `reels/<shortcode>/`: per-Reel metadata, transcript, frames and raw analysis
-- `index.html`: the report
+| Path | Contents |
+| --- | --- |
+| `reels.db` | Reels, references, mentions and claims (SQLite) |
+| `reels/<shortcode>/` | Metadata, transcript, frames and raw analysis for one Reel |
+| `index.html` | The page |
 
 Videos and audio are deleted once they've been processed. Set `KEEP_MEDIA=true` to keep them.
 
 ## Troubleshooting
 
-- **"Anthropic rejected the API key ending in …XXXX"**: the key in `.env` is invalid or revoked. Fix it and re-run; nothing was marked failed.
-- **Downloads suddenly fail**: Instagram changes often. Run `.venv/bin/pip install -U yt-dlp`, and make sure you're still logged in to Instagram in `IG_COOKIES_BROWSER`.
-- **Keep sync fails on auth**: run `reels keep-login` again.
-- **Want to see a full error**: `touch data/DEBUG`, then re-run.
+| Problem | Fix |
+| --- | --- |
+| "Anthropic rejected the API key" | The key in `.env` is invalid or revoked. Replace it and run again; nothing was marked failed. |
+| Downloads suddenly fail | Update yt-dlp with `pip install -U yt-dlp`, and check that you're still logged in to Instagram, or export a new `cookies.txt`. |
+| Keep sync fails on login | Run `reels keep-login` again. |
+| You need the full error | Run `touch data/DEBUG`, then try again. |
+
+## Development
+
+```bash
+pytest -q
+```
+
+[CLAUDE.md](CLAUDE.md) describes the architecture and the design decisions behind it.
+
+Google Keep and Instagram have no official API for this, so reels-parser relies on [gkeepapi](https://github.com/kiwiz/gkeepapi) and [yt-dlp](https://github.com/yt-dlp/yt-dlp), which can break when those sites change. This project isn't affiliated with Instagram, Meta or Google.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
