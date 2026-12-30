@@ -37,6 +37,8 @@ Edit `.env`:
 | `ANTHROPIC_API_KEY` | Your Anthropic API key. Values in `.env` take priority over keys exported in your shell. |
 | `KEEP_LABEL` | The Keep label to read (default `IG Saves`). |
 | `IG_COOKIES_BROWSER` | A browser where you're logged in to Instagram (default `chrome`). Downloads use its cookies. |
+| `IG_COOKIES_FILE` | Optional. An exported `cookies.txt` to use instead of the browser. |
+| `ARCHIVE_PROCESSED` | `true` archives Keep notes at the end of each run, once all their Reels are analyzed (default `false`). |
 | `GITHUB_TOKEN` | Optional. Raises the GitHub API limit from 60 to 5,000 requests/hour. |
 | `WELL_KNOWN_RANK` | Hides sites in the top N by traffic, such as LinkedIn, Yelp and Claude (default `5000`). `0` shows everything. See below. |
 | `WHISPER_MODEL` | `small` by default. Use `medium` for better transcripts, at a slower speed. |
@@ -61,6 +63,8 @@ Other useful commands:
 .venv/bin/reels status                 # how many Reels are at each step, plus any failures
 .venv/bin/reels run --retry            # also retry Reels that failed before
 .venv/bin/reels run --no-sync          # skip Keep, just process what's already imported
+.venv/bin/reels archive --dry-run      # list the Keep notes that are fully processed
+.venv/bin/reels archive                # archive them in Keep (notes with an unfinished Reel stay)
 .venv/bin/reels reset SHORTCODE framed # re-analyze one Reel (SHORTCODE is the id in its URL)
 ```
 
@@ -80,8 +84,6 @@ The page is a single self-contained file, so you can also skip the server and op
 open data/index.html          # or: .venv/bin/reels report --open
 ```
 
-On this machine that's `file:///Users/nick/Sandbox/reels-parser/data/index.html`.
-
 The page has two tabs:
 
 - **Reels**: one card per Reel with its summary, category and links, plus a search box and category filters. Click a card for the full transcript, frames, creator claims and commands.
@@ -94,6 +96,10 @@ Re-run `reels run` after new saves and refresh the page. Every command that proc
 Many Reels mention sites everyone already knows (LinkedIn, Yelp, Substack, Claude). They're hidden by default; the dashed **Show N well-known sites** button at the end of the filter row brings them back.
 
 "Well-known" means the site's domain is in the top `WELL_KNOWN_RANK` (default 5,000) of the [Tranco list](https://tranco-list.eu). That's a research ranking of the most-visited domains, built from Chrome usage data, Cloudflare traffic and other sources. Raw visit counts aren't freely available, so a traffic rank is the practical stand-in. For scale: LinkedIn is #18, Yelp #715, Lovable #3,348, Obsidian #5,208, and most niche tools rank below 10,000. Only websites, products and companies linked by their homepage (or one level down) are hidden. A specific article, tweet, model page or product page on a big site stays visible. Ranks are looked up once per domain during `reels enrich`.
+
+## Running it on a home server
+
+[docs/DEPLOY.md](docs/DEPLOY.md) covers Docker, hourly Keep checks, automatic archiving, and opening the page from your phone by name.
 
 ## Where things are stored
 

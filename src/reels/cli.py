@@ -10,6 +10,7 @@ import webbrowser
 from datetime import UTC, datetime
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import config, db, pipeline, report
 
@@ -57,6 +58,23 @@ def cmd_sync(args, cfg, conn):
     print(f"Reel URLs found: {s['urls']}  new: {s['new']}  already tracked: {s['existing']}")
 
 
+def cmd_archive(args, cfg, conn):
+    from .keep import archive
+
+    def show(text):
+        line = " ".join(text.split())
+        return line if len(line) <= 110 else line[:109] + "…"
+
+    result = archive(conn, cfg, dry_run=args.dry_run)
+    print(f"{'Would archive' if args.dry_run else 'Archived'} {len(result['archived'])} Keep notes")
+    if args.dry_run:
+        for text in result["archived"]:
+            print(f"  {show(text)}")
+    print(f"Left in place: {len(result['kept'])}")
+    for text, reason in result["kept"]:
+        print(f"  [{reason}] {show(text)}")
+
+
 def _rebuild_report(cfg, conn):
     print(f"Updated {report.write(conn, cfg)}")
 
@@ -94,13 +112,14 @@ class _Refresher:
         self.lock = threading.Lock()
         self.running = False
         self.lines: list[str] = []
+        self.scheduled = False
         self.started_at = self.finished_at = self.error = None
 
-    def start(self) -> bool:
+    def start(self, scheduled: bool = False) -> bool:
         with self.lock:
             if self.running:
                 return False
-            self.running, self.lines, self.error = True, [], None
+            self.running, self.lines, self.error, self.scheduled = True, [], None, scheduled
             self.started_at, self.finished_at = datetime.now(UTC).isoformat(), None
         threading.Thread(target=self._work, daemon=True).start()
         return True
@@ -114,7 +133,9 @@ class _Refresher:
             # sqlite connections can't cross threads, so the run gets its own
             conn = db.connect(self.cfg.db_path)
             try:
-                _run_all(self.cfg, conn)
+                # The button also retries failures, so it's the way to recover after replacing cookies.txt.
+                # Scheduled runs don't, or a deleted Reel would be requested again every hour.
+                _run_all(self.cfg, conn, retry=not self.scheduled)
             finally:
                 conn.close()
         except BaseException as e:  # noqa: BLE001 - includes SystemExit from a bad API key
@@ -126,9 +147,25 @@ class _Refresher:
                 self.running = False
                 self.finished_at = datetime.now(UTC).isoformat()
 
+    def every(self, minutes: float) -> threading.Event:
+        """Run now and then every N minutes, until the returned event is set."""
+        stop = threading.Event()
+
+        def loop():
+            while not stop.is_set():
+                self.start(scheduled=True)  # does nothing if a run is already going
+                stop.wait(minutes * 60)
+
+        threading.Thread(target=loop, daemon=True).start()
+        return stop
+
     def status(self) -> dict:
-        return {"running": self.running, "started_at": self.started_at, "finished_at": self.finished_at,
+        return {"running": self.running, "scheduled": self.scheduled, "started_at": self.started_at, "finished_at": self.finished_at,
                 "error": self.error, "log": "".join(self.lines)[-20000:]}
+
+
+# DATA_DIR also holds the database, the Keep cache and transcripts, so only the page, its icon and its images are served
+_PUBLIC_PATH = re.compile(r"/(index\.html|icon\.png|favicon\.svg|manifest\.webmanifest)?|/reels/[\w-]+/frames/[\w-]+\.jpg", re.ASCII)
 
 
 class _Handler(SimpleHTTPRequestHandler):
@@ -136,6 +173,11 @@ class _Handler(SimpleHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
+
+    def end_headers(self):
+        if self.path == "/" or self.path.startswith(("/?", "/index.html")):
+            self.send_header("Cache-Control", "no-cache")  # the page is rewritten after every run
+        super().end_headers()
 
     def _json(self, code: int, body: dict):
         data = json.dumps(body).encode()
@@ -151,12 +193,19 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._json(200, self.refresher.status())
         return super().do_GET()
 
+    def send_head(self):  # used by both GET and HEAD
+        if not _PUBLIC_PATH.fullmatch(urlsplit(self.path).path):
+            self.send_error(404)
+            return None
+        return super().send_head()
+
     def do_POST(self):
         if self.path != "/api/refresh":
             return self._json(404, {"error": "not found"})
-        # Same-origin only, so another site open in the browser can't trigger a run
+        # Same-origin only, so another site open in the browser can't trigger a run.
+        # The scheme is ignored: behind an HTTPS proxy the browser says https but we're reached over http.
         origin = self.headers.get("Origin")
-        if origin and origin != f"http://{self.headers.get('Host')}":
+        if origin and urlsplit(origin).netloc != self.headers.get("Host"):
             return self._json(403, {"error": "cross-origin request refused"})
         started = self.refresher.start()
         return self._json(202 if started else 409, self.refresher.status())
@@ -164,10 +213,13 @@ class _Handler(SimpleHTTPRequestHandler):
 
 def cmd_serve(args, cfg, conn):
     report.write(conn, cfg)
-    handler_cls = type("Handler", (_Handler,), {"refresher": _Refresher(cfg)})
-    # Localhost only: the page and frames are your private saves
+    refresher = _Refresher(cfg)
+    handler_cls = type("Handler", (_Handler,), {"refresher": refresher})
     handler = functools.partial(handler_cls, directory=str(cfg.data_dir))
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), handler)
+    # Localhost by default: there is no login, so anything that can reach the port can read your saves
+    server = ThreadingHTTPServer((args.host, args.port), handler)
+    if args.every:
+        refresher.every(args.every)
     url = f"http://localhost:{args.port}/"
     print(f"Serving {cfg.data_dir}/ at {url}  (Ctrl+C to stop)")
     if args.open:
@@ -183,7 +235,10 @@ def _run_all(cfg, conn, retry: bool = False, limit: int | None = None, sync: boo
         cmd_sync(None, cfg, conn)
     for stage in (pipeline.fetch, pipeline.transcribe, pipeline.frames, pipeline.analyze_stage, pipeline.enrich):
         stage(conn, cfg, retry=retry, limit=limit)
-    return report.write(conn, cfg)
+    out = report.write(conn, cfg)
+    if sync and cfg.archive_processed:
+        cmd_archive(argparse.Namespace(dry_run=False), cfg, conn)
+    return out
 
 
 def cmd_run(args, cfg, conn):
@@ -199,6 +254,10 @@ def main() -> None:
 
     sub.add_parser("keep-login", help="one-time Google Keep authentication").set_defaults(fn=cmd_keep_login)
     sub.add_parser("sync", help="import Reel URLs from Keep notes with KEEP_LABEL").set_defaults(fn=cmd_sync)
+
+    ar = sub.add_parser("archive", help="archive Keep notes whose Reels have all been analyzed")
+    ar.add_argument("--dry-run", action="store_true", help="only list what would be archived")
+    ar.set_defaults(fn=cmd_archive)
 
     def stage(name, fn, help):
         sp = sub.add_parser(name, help=help)
@@ -218,6 +277,8 @@ def main() -> None:
 
     sv = sub.add_parser("serve", help="rebuild the report and serve it at http://localhost:8000/ (with a Refresh button)")
     sv.add_argument("--port", type=int, default=8000)
+    sv.add_argument("--host", default="127.0.0.1", help="address to listen on (there is no login; default 127.0.0.1)")
+    sv.add_argument("--every", type=float, default=0, metavar="MINUTES", help="also run the whole pipeline every N minutes")
     sv.add_argument("--open", action="store_true", help="open in the browser")
     sv.set_defaults(fn=cmd_serve)
 

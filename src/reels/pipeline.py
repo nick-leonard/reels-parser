@@ -29,7 +29,9 @@ def _bad_key() -> None:
 
 
 def _run(conn: sqlite3.Connection, cfg: Config, from_stage: str, to_stage: str, retry: bool, limit: int | None,
-         work: Callable[[sqlite3.Row], dict]) -> None:
+         work: Callable[[sqlite3.Row], dict]) -> tuple[int, int]:
+    """Returns (succeeded, failed)."""
+    failed = 0
     rows = db.pending(conn, from_stage, retry, limit)
     print(f"{to_stage}: {len(rows)} to process")
     for i, row in enumerate(rows, 1):
@@ -44,6 +46,7 @@ def _run(conn: sqlite3.Connection, cfg: Config, from_stage: str, to_stage: str, 
             _bad_key()
         except Exception as e:
             conn.rollback()
+            failed += 1
             db.fail(conn, row["id"], to_stage, f"{type(e).__name__}: {e}")
             print(f"FAILED: {type(e).__name__}: {str(e).splitlines()[0][:150] if str(e) else ''}")
             if cfg.data_dir.joinpath("DEBUG").exists():
@@ -52,6 +55,7 @@ def _run(conn: sqlite3.Connection, cfg: Config, from_stage: str, to_stage: str, 
         stage = fields.pop("stage", to_stage)
         db.advance(conn, row["id"], stage, **fields)
         print("ok" if stage == to_stage else f"ok (photo post, skipping to {stage})")
+    return len(rows) - failed, failed
 
 
 def fetch(conn: sqlite3.Connection, cfg: Config, retry: bool = False, limit: int | None = None) -> None:
@@ -74,7 +78,17 @@ def fetch(conn: sqlite3.Connection, cfg: Config, retry: bool = False, limit: int
             "provider_json": db.dumps(keep),
         }
 
-    _run(conn, cfg, "new", "fetched", retry, limit, work)
+    if cfg.cookies_file and not cfg.cookies_file.exists():
+        # Don't mark anything failed: the Reels are fine, the login is missing
+        print(f"fetched: skipped, {cfg.cookies_file} not found")
+        db.set_meta(conn, "fetch_problem", "Downloads are paused: the Instagram cookies.txt file is missing.")
+        return
+    ok, failed = _run(conn, cfg, "new", "fetched", retry, limit, work)
+    if ok:
+        db.set_meta(conn, "fetch_problem", None)
+    elif failed:
+        db.set_meta(conn, "fetch_problem", f"The last download attempt failed for all {failed} Reel(s). If new Reels "
+                    "keep failing, the Instagram login has probably expired: export a new cookies.txt, then refresh.")
 
 
 def transcribe(conn: sqlite3.Connection, cfg: Config, retry: bool = False, limit: int | None = None) -> None:

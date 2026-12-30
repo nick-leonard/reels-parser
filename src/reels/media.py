@@ -35,7 +35,9 @@ def download(url: str, out_dir: Path, cfg: Config) -> tuple[dict, int | None]:
         "no_warnings": True,
         "noprogress": True,
     }
-    if cfg.cookies_browser:
+    if cfg.cookies_file:
+        opts["cookiefile"] = str(cfg.cookies_file)
+    elif cfg.cookies_browser:
         opts["cookiesfrombrowser"] = (cfg.cookies_browser,)
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(url, download=False)
@@ -80,7 +82,10 @@ def video_path(out_dir: Path) -> Path | None:
 
 
 def _ffmpeg(*args: str) -> None:
-    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args], check=True, capture_output=True)
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args],
+                       capture_output=True, text=True, errors="replace")
+    if r.returncode:
+        raise RuntimeError(f"ffmpeg exited with {r.returncode}: {r.stderr.strip()[-1500:] or '(no error output)'}")
 
 
 def has_audio(video: Path) -> bool:

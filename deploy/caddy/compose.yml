@@ -1,0 +1,28 @@
+# One Caddy for every app on the server. See docs/DEPLOY.md.
+services:
+  caddy:
+    build: .
+    container_name: caddy
+    restart: unless-stopped
+    ports:
+      # Only on the Tailscale address, so nothing is reachable from the LAN or the internet
+      - "${TAILSCALE_IP:?set in .env}:80:80"
+      - "${TAILSCALE_IP}:443:443"
+    environment:
+      BASE_DOMAIN: ${BASE_DOMAIN:?set in .env}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:?set in .env}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"  # for apps that publish a port on the server itself
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - data:/data
+      - config:/config
+    networks: [proxy]
+
+volumes:
+  data:
+  config:
+
+networks:
+  proxy:
+    external: true

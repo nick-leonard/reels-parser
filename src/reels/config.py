@@ -13,6 +13,8 @@ class Config:
     claude_model: str
     github_token: str
     cookies_browser: str
+    cookies_file: Path | None
+    archive_processed: bool
     whisper_model: str
     frame_interval: int
     max_frames: int
@@ -39,6 +41,8 @@ def load() -> Config:
         claude_model=env("CLAUDE_MODEL", "claude-haiku-5-5"),
         github_token=env("GITHUB_TOKEN", ""),
         cookies_browser=env("IG_COOKIES_BROWSER", "chrome"),
+        cookies_file=Path(env("IG_COOKIES_FILE")) if env("IG_COOKIES_FILE") else None,
+        archive_processed=env("ARCHIVE_PROCESSED", "false").lower() in ("1", "true", "yes"),
         whisper_model=env("WHISPER_MODEL", "small"),
         frame_interval=int(env("FRAME_INTERVAL_SECONDS", "2")),
         max_frames=int(env("MAX_FRAMES", "20")),

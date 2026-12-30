@@ -1,9 +1,11 @@
 """Render the database into a single static HTML page at data/index.html."""
 
 import json
+import shutil
 import sqlite3
 from pathlib import Path
 
+from . import db
 from .config import Config
 from .normalize import is_well_known, site_domain
 from .pipeline import site_ranks
@@ -61,13 +63,21 @@ def build_data(conn: sqlite3.Connection, cfg: Config) -> dict:
             "stage": s["stage"], "error": s["error"], "error_stage": s["error_stage"], "frames": frames,
             "mentions": mentions_by_source.get(s["id"], []), "claims": claims_by_source.get(s["id"], []),
         })
-    return {"reels": reels, "entities": entities, "well_known_rank": cfg.well_known_rank}
+    return {"reels": reels, "entities": entities, "well_known_rank": cfg.well_known_rank,
+            "fetch_problem": db.get_meta(conn, "fetch_problem")}
+
+
+STATIC = Path(__file__).parent / "static"  # home-screen icon and manifest, copied next to the page
 
 
 def write(conn: sqlite3.Connection, cfg: Config) -> Path:
     data = json.dumps(build_data(conn, cfg), ensure_ascii=False).replace("</", "<\\/")
     out = cfg.data_dir / "index.html"
-    out.write_text(TEMPLATE.replace("__DATA__", data))
+    for f in STATIC.iterdir():
+        shutil.copyfile(f, cfg.data_dir / f.name)
+    tmp = out.with_suffix(".tmp")
+    tmp.write_text(TEMPLATE.replace("__DATA__", data))
+    tmp.replace(out)  # atomic, so a page load during a run never gets half a file
     return out
 
 
@@ -75,7 +85,15 @@ TEMPLATE = r"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Reels">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#f7f7f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#151514" media="(prefers-color-scheme: dark)">
 <title>Reel Research</title>
 <style>
 :root {
@@ -172,7 +190,45 @@ pre { white-space: pre-wrap; word-break: break-word; background: var(--bg); bord
 #refresh:disabled { opacity: .6; cursor: progress; }
 #refreshlog { display: none; margin-top: 8px; max-height: 160px; }
 #refreshlog.show { display: block; }
-@media (max-width: 640px) { .hide-sm { display: none; } }
+.notice { display: none; border: 1px solid var(--warn); border-left-width: 4px; border-radius: 8px;
+  background: var(--panel); padding: 8px 12px; margin-bottom: 14px; }
+.notice.show { display: block; }
+#sort { display: none; }
+body:has(dialog[open]) { overflow: hidden; }
+@media (max-width: 640px) {
+  .hide-sm { display: none; }
+  .wrap { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+  header { padding-top: max(10px, env(safe-area-inset-top)); }
+  main { padding-top: 12px; padding-bottom: max(32px, env(safe-area-inset-bottom)); }
+  h1 { display: none; }
+  .stats { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tabs button, .chip { min-height: 40px; padding: 6px 14px; font-size: 14px; }
+  input[type=search], #sort { font-size: 16px; min-height: 42px; }  /* below 16px iOS zooms in on focus */
+  input[type=search] { order: 3; flex-basis: 100%; }
+  .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-left: -12px; margin-right: -12px; padding: 0 12px; }
+  .chip { flex: none; }
+  .grid { grid-template-columns: 1fr; }
+  .tags { gap: 8px; } .tags a.badge { font-size: 13px; padding: 6px 12px; white-space: normal; }
+  #sort.show { display: block; width: 100%; margin-bottom: 12px; padding: 6px 10px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--panel); color: var(--text); font-family: inherit; }
+  /* The table becomes a stack of cards */
+  table, tbody { display: block; border: 0; background: none; border-radius: 0; } thead { display: none; }
+  tr.ent { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin-top: 10px; padding: 12px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
+  tr.ent:hover td { background: none; }
+  tr.ent td { padding: 0; border: 0; color: var(--muted); font-size: 13px; }
+  tr.ent td:first-child { flex: 0 0 100%; color: var(--text); font-size: 15px; overflow-wrap: anywhere; }
+  tr.ent td.hide-sm { display: block; } td[data-label]:not(:empty)::before { content: attr(data-label) " "; }
+  tr.ent td:empty { display: none; }
+  tr.detail, .detail td { display: block; } .detail td { padding: 8px 12px; border: 0; }
+  .vthumb { width: 96px; }
+  /* A Reel fills the screen */
+  dialog { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; }
+  .dlg-head { padding: max(10px, env(safe-area-inset-top)) 14px 10px; }
+  .dlg-body { padding: 4px 14px max(24px, env(safe-area-inset-bottom)); overflow-wrap: anywhere; }
+  .close { flex: none; width: 44px; height: 44px; font-size: 30px; }
+  .filmstrip { scroll-snap-type: x proximity; } .filmstrip img { height: 52vh; scroll-snap-align: start; }
+}
 </style>
 </head>
 <body>
@@ -182,12 +238,13 @@ pre { white-space: pre-wrap; word-break: break-word; background: var(--bg); bord
   <div class="bar">
     <div class="tabs"><button data-tab="reels" class="on">Reels</button> <button data-tab="entities">Links &amp; repos</button></div>
     <input type="search" id="q" placeholder="Search summaries, transcripts, repos…">
-    <span class="tabs"><button id="refresh" hidden title="Pull new Reels from Google Keep, process them, and update this page">↻ Refresh from Keep</button></span>
+    <span class="tabs"><button id="refresh" hidden title="Pull new Reels from Google Keep, process them, and update this page">↻ Refresh<span class="hide-sm"> from Keep</span></button></span>
   </div>
   <pre id="refreshlog"></pre>
   <div class="chips" id="chips"></div>
 </div></header>
-<main class="wrap" id="main"></main>
+<main class="wrap"><div class="notice" id="notice"></div>
+  <select id="sort" aria-label="Sort by"></select><div id="main"></div></main>
 <dialog id="dlg"></dialog>
 <script>
 const DATA = __DATA__;
@@ -320,9 +377,9 @@ function renderEntities() {
         ${m.archived ? ` <span class="badge err">archived</span>` : ""}${knownBadge(e)}
         <div class="meta">${esc(entSubtitle(e).slice(0, 160))}</div></div></div></td>
       <td class="hide-sm"><span class="badge">${esc(label(e.kind))}</span></td>
-      <td class="num">${e.sources.length}</td>
+      <td class="num" data-label="Reels">${e.sources.length}</td>
       <td class="num">${pop}</td>
-      <td class="num hide-sm">${fmtD(m.pushed_at || m.upload_date)}</td></tr>`;
+      <td class="num hide-sm" data-label="Updated">${fmtD(m.pushed_at || m.upload_date)}</td></tr>`;
     if (state.open === e.id) html += `<tr class="detail"><td colspan="5">${entDetail(e)}</td></tr>`;
     return html;
   }).join("");
@@ -382,6 +439,8 @@ function openReel(code) {
     </div>`;
   dlg.querySelector(".close").onclick = () => dlg.close();
   dlg.showModal();
+  dlg.scrollTop = 0;
+  history.pushState({reel: code}, "");  // so the phone's back gesture closes the Reel instead of leaving the page
 }
 
 function render() {
@@ -389,8 +448,20 @@ function render() {
   chips();
   const main = document.getElementById("main");
   main.innerHTML = state.tab === "reels" ? renderReels() : renderEntities();
+  const sort = document.getElementById("sort");  // stands in for the table headers on phones
+  sort.classList.toggle("show", state.tab === "entities");
+  sort.innerHTML = COLS.flatMap(([k, t]) => [-1, 1].map(d =>
+    `<option value="${k}:${d}" ${state.sort === k && state.dir === d ? "selected" : ""}>Sort: ${t} ${d > 0 ? "↑" : "↓"}</option>`)).join("");
   save();
 }
+document.getElementById("sort").onchange = e => { const [k, d] = e.target.value.split(":"); state.sort = k; state.dir = +d; render(); };
+const notices = {};
+function notice(key, text) {
+  notices[key] = text;
+  const el = document.getElementById("notice"), all = Object.values(notices).filter(Boolean);
+  el.textContent = all.join(" "); el.classList.toggle("show", all.length > 0);
+}
+notice("fetch", DATA.fetch_problem);
 
 document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => { state.tab = b.dataset.tab; state.filter = null; render(); });
 document.getElementById("q").oninput = e => { state.q = e.target.value.trim().toLowerCase(); render(); };
@@ -403,6 +474,9 @@ document.addEventListener("click", e => {
   if (row && !e.target.closest("a")) { const id = +row.dataset.ent; state.open = state.open === id ? null : id; render(); }
 });
 document.getElementById("dlg").addEventListener("click", e => { if (e.target.id === "dlg") e.target.close(); });
+document.getElementById("dlg").addEventListener("close", () => { if (history.state?.reel) history.back(); });
+window.addEventListener("popstate", () => { const d = document.getElementById("dlg"); if (d.open) d.close(); });
+if (history.state?.reel) history.replaceState(null, "");  // left over from reloading with a Reel open
 stats(); render();
 
 // Refresh only works when the page comes from `reels serve`, not from a file:// URL
@@ -413,21 +487,35 @@ stats(); render();
   let st;
   try { st = await api("GET"); } catch { return; }
   btn.hidden = false;
+  if (st.error) notice("run", `The last check failed: ${st.error}`);
+  if (st.finished_at) document.getElementById("stats").textContent += ` · checked ${new Date(st.finished_at).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})}`;
+  const idle = btn.innerHTML;
+  let clicked = false;
   const poll = async () => {
-    st = await api("GET");
+    try { st = await api("GET"); } catch { setTimeout(poll, 5000); return; }  // e.g. the phone was asleep
     log.textContent = st.log || "Starting…";
     log.scrollTop = log.scrollHeight;
     if (st.running) { btn.disabled = true; btn.textContent = "↻ Refreshing…"; setTimeout(poll, 1500); return; }
-    btn.disabled = false; btn.textContent = "↻ Refresh from Keep";
+    btn.disabled = false; btn.innerHTML = idle;
+    if (!clicked) {  // a scheduled run finished: don't reload under someone who is reading
+      if (st.error) notice("run", `The last check failed: ${st.error}`);
+      else { btn.textContent = "↻ Show latest"; btn.onclick = () => location.reload(); }
+      return;
+    }
     if (st.error) return;  // keep the log visible so the failure can be read
     location.reload();
   };
   btn.onclick = async () => {
+    clicked = true;
     log.classList.add("show"); log.textContent = "Starting…";
     try { await api("POST"); } catch (e) { log.textContent = "Could not start refresh: " + e; return; }
     poll();
   };
-  if (st.running) { log.classList.add("show"); poll(); }  // a refresh was already going when the page loaded
+  if (st.running) {  // a run was already going when the page loaded
+    clicked = !st.scheduled;
+    if (clicked) log.classList.add("show");
+    poll();
+  }
 })();
 </script>
 </body>

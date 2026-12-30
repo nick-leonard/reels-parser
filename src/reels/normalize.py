@@ -6,9 +6,12 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 import tldextract
 
 _IG_RE = re.compile(
-    r"https?://(?:www\.|m\.)?instagram\.com/(?:[A-Za-z0-9_.]+/)?(?:reels?|p|tv)/([A-Za-z0-9_-]+)",
+    r"https?://(?:www\.|m\.)?instagram\.com/(?!share/)(?:[A-Za-z0-9_.]+/)?(?:reels?|p|tv)/([A-Za-z0-9_-]+)",
     re.IGNORECASE,
 )
+# The app's short share links; the id is not a shortcode, it only redirects to the post
+_IG_SHARE_RE = re.compile(
+    r"https?://(?:www\.|m\.)?instagram\.com/share/(?:(?:reels?|p|tv)/)?[A-Za-z0-9_-]+", re.IGNORECASE)
 _URL_RE = re.compile(r"https?://[^\s<>\"')\]]+")
 _GITHUB_RE = re.compile(
     r"^(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?(?:[/?#].*)?$",
@@ -32,6 +35,10 @@ def find_reel_shortcodes(text: str) -> list[str]:
     for m in _IG_RE.finditer(text or ""):
         seen.setdefault(m.group(1), None)
     return list(seen)
+
+
+def find_share_links(text: str) -> list[str]:
+    return list(dict.fromkeys(_IG_SHARE_RE.findall(text or "")))
 
 
 def reel_url(shortcode: str) -> str:

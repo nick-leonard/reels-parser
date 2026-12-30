@@ -1,0 +1,19 @@
+*.{$BASE_DOMAIN} {
+	tls {
+		dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+		resolvers 1.1.1.1
+	}
+	encode
+
+	@reels host reels.{$BASE_DOMAIN}
+	handle @reels {
+		reverse_proxy reels:8000
+	}
+
+	# To add an app, copy the block above. Use the container name if it's on the "proxy" network,
+	# or host.docker.internal:PORT if it publishes a port on the server.
+
+	handle {
+		respond "No app with this name" 404
+	}
+}

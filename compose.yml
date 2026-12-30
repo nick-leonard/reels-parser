@@ -1,0 +1,32 @@
+# See docs/DEPLOY.md. Reached through Caddy (deploy/caddy) on the shared "proxy" network.
+services:
+  reels:
+    build: .
+    container_name: reels
+    restart: unless-stopped
+    init: true
+    user: "${PUID:-1000}:${PGID:-1000}"
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      IG_COOKIES_FILE: /data/cookies.txt
+      ARCHIVE_PROCESSED: "true"
+      CHECK_EVERY_MINUTES: "60"
+    volumes:
+      - ./data:/data
+      - cache:/cache
+    networks: [proxy]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/refresh', timeout=5)"]
+      interval: 1m
+      timeout: 10s
+      start_period: 30s
+    logging:
+      options: {max-size: 10m, max-file: "3"}
+
+volumes:
+  cache:
+
+networks:
+  proxy:
+    external: true

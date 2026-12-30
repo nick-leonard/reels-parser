@@ -77,6 +77,17 @@ CREATE TABLE IF NOT EXISTS site_ranks (
     rank       INTEGER,
     checked_at TEXT NOT NULL
 );
+
+-- instagram.com/share/... links and the Reel each one redirects to
+CREATE TABLE IF NOT EXISTS share_links (
+    url       TEXT PRIMARY KEY,
+    shortcode TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 
@@ -91,6 +102,19 @@ def connect(path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
     return conn
+
+
+def get_meta(conn: sqlite3.Connection, key: str) -> str | None:
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else None
+
+
+def set_meta(conn: sqlite3.Connection, key: str, value: str | None) -> None:
+    if value is None:
+        conn.execute("DELETE FROM meta WHERE key = ?", (key,))
+    else:
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value))
+    conn.commit()
 
 
 def pending(conn: sqlite3.Connection, stage: str, retry: bool, limit: int | None) -> list[sqlite3.Row]:
